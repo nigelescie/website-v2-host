@@ -1,0 +1,369 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: eScience Website — Lambda + API Gateway backend
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        AWS_NODEJS_CONNECTION_REUSE_ENABLED: '1'
+        UPLOADS_BUCKET: !Ref UploadsBucket
+        STATIC_BUCKET: !Ref StaticBucket
+        UPLOADS_CDN_BASE: !Sub 'https://${CloudFrontDistributionId}.cloudfront.net'
+        CF_DISTRIBUTION_ID: !Ref CloudFrontDistributionId
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: API Gateway deployment stage
+  CloudFrontDistributionId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /esc/dev/CloudFrontDistributionId
+    Description: CloudFront distribution ID for cache invalidation on save-page
+  CognitoUserPoolId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /env/dev/escwebsite-user-pool-id
+    Description: Cognito User Pool ID for API authorizer
+  UploadsBucket:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /s3/dev/storage-bucket-name
+    Description: S3 bucket for uploads
+  StaticBucket:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /s3/dev/escwebsite-web-bucket-name
+    Description: S3 bucket for static site
+  ContentTable:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /app/dev/dynamodb/table-esc-content
+    Description: DynamoDB table for content
+  SubscribersTable:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /app/dev/dynamodb/table-esc-subscribers
+    Description: DynamoDB table for subscribers
+  AnalyticsTable:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /app/dev/dynamodb/table-esc-analytics
+    Description: DynamoDB table for analytics
+  AnalyticsArchivesTable:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /app/dev/dynamodb/table-esc-analytics-archives
+    Description: DynamoDB table for analytics archives
+
+Resources:
+
+  # ── API Gateway ───────────────────────────────────────────────────────────────
+  EscApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref StageName
+      Cors:
+        AllowMethods: "'GET,POST,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !Sub 'arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}'
+
+  # ── Content ──────────────────────────────────────────────────────────────────
+  ContentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: content.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          CONTENT_TABLE: !Ref ContentTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ContentTable
+      Events:
+        GetContent:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/content
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        PostContent:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/content
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Subscribers ───────────────────────────────────────────────────────────────
+  SubscribersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: subscribers.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          SUBSCRIBERS_TABLE: !Ref SubscribersTable
+          CONTENT_TABLE: !Ref ContentTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SubscribersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ContentTable
+        - Statement:
+            Effect: Allow
+            Action: ses:SendEmail
+            Resource: '*'
+      Events:
+        Subscribe:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/subscribe
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        GetSubscribers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/subscribers
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        DeleteSubscriber:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/subscribers
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Upload (pre-signed URL) ───────────────────────────────────────────────────
+  UploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: upload.handler
+      CodeUri: ./
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref UploadsBucket
+      Events:
+        GetUploadUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/upload
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Uploads List / Delete ─────────────────────────────────────────────────────
+  UploadsListFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: uploads-list.handler
+      CodeUri: ./
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref UploadsBucket
+      Events:
+        ListUploads:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/uploads
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        DeleteUpload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/upload/{filename}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Analytics Track (public) ──────────────────────────────────────────────────
+  AnalyticsTrackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: analytics-track.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          ANALYTICS_TABLE: !Ref AnalyticsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AnalyticsTable
+      Events:
+        TrackView:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/track
+            Method: POST
+            Auth:
+              Authorizer: NONE
+
+  # ── Analytics Read ────────────────────────────────────────────────────────────
+  AnalyticsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: analytics.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          ANALYTICS_TABLE: !Ref AnalyticsTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AnalyticsTable
+      Events:
+        GetAnalytics:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Analytics Archive ─────────────────────────────────────────────────────────
+  AnalyticsArchiveFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: analytics-archive.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          ANALYTICS_TABLE: !Ref AnalyticsTable
+          ANALYTICS_ARCHIVES_TABLE: !Ref AnalyticsArchivesTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AnalyticsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AnalyticsArchivesTable
+      Events:
+        PostArchive:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/archive
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        GetArchives:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/archives
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        GetArchive:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/archive/{id}
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        DeleteArchive:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/archive/{id}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoAuthorizer
+        MonthlySchedule:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: 'cron(0 0 1 * ? *)'
+            Description: Auto-archive analytics on the 1st of every month
+
+  # ── Icons ─────────────────────────────────────────────────────────────────────
+  IconsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: icons.handler
+      CodeUri: ./
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref StaticBucket
+      Events:
+        GetIcons:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/icons
+            Method: GET
+            Auth:
+              Authorizer: NONE
+
+  # ── Save Page ─────────────────────────────────────────────────────────────────
+  SavePageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: save-page.handler
+      CodeUri: ./
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref StaticBucket
+        - Statement:
+            Effect: Allow
+            Action: cloudfront:CreateInvalidation
+            Resource: '*'
+      Events:
+        SavePage:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/save-page
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ── Backup / Restore ──────────────────────────────────────────────────────────
+  BackupRestoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: backup-restore.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          CONTENT_TABLE: !Ref ContentTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ContentTable
+      Events:
+        Backup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/backup
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        Restore:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/restore
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${EscApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}'
