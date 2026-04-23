@@ -1,5 +1,5 @@
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, UpdateCommand, GetCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, UpdateCommand, GetCommand, PutCommand } = require('@aws-sdk/lib-dynamodb');
 const crypto = require('crypto');
 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -21,63 +21,136 @@ function getSource(referrer, host) {
   return 'direct';
 }
 
+async function ensureItem() {
+  const { Item } = await dynamo.send(new GetCommand({ TableName: TABLE, Key: KEY }));
+  if (!Item) {
+    await dynamo.send(new PutCommand({
+      TableName: TABLE,
+      Key: KEY,
+      Item: {
+        ...KEY,
+        pageViews: {},
+        dailyStats: {},
+        dailyHashes: {},
+        deviceStats: { mobile: 0, desktop: 0 },
+        trafficSources: { direct: 0, search: 0, social: 0, referral: 0 },
+        totalVisitors: 0,
+      },
+      ConditionExpression: 'attribute_not_exists(#d)',
+      ExpressionAttributeNames: { '#d': 'date' },
+    })).catch((err) => {
+      if (err.name !== 'ConditionalCheckFailedException') throw err;
+    });
+    return (await dynamo.send(new GetCommand({ TableName: TABLE, Key: KEY }))).Item;
+  }
+  return Item;
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers, body: '' };
   }
 
-  const { path: pagePath, referrer } = JSON.parse(event.body || '{}');
-  const ip = event.requestContext?.identity?.sourceIp || '';
-  const userAgent = event.headers?.['User-Agent'] || event.headers?.['user-agent'] || '';
-  const today = new Date().toISOString().split('T')[0];
-  const host = event.headers?.Host || event.headers?.host || '';
+  try {
+    const { path: pagePath, referrer } = JSON.parse(event.body || '{}');
+    const ip = event.requestContext?.identity?.sourceIp || '';
+    const userAgent = event.headers?.['User-Agent'] || event.headers?.['user-agent'] || '';
+    const today = new Date().toISOString().split('T')[0];
+    const host = event.headers?.Host || event.headers?.host || '';
 
-  const visitorHash = crypto.createHash('md5').update(ip + userAgent + today).digest('hex');
-  const source = getSource(referrer, host);
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
-  const device = isMobile ? 'mobile' : 'desktop';
+    const visitorHash = crypto.createHash('md5').update(ip + userAgent + today).digest('hex');
+    const source = getSource(referrer, host);
+    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+    const device = isMobile ? 'mobile' : 'desktop';
 
-  // Check if this visitor hash was already counted today
-  const existing = await dynamo.send(new GetCommand({ TableName: TABLE, Key: KEY }));
-  const dailyHashes = existing.Item?.dailyHashes?.[today] || [];
-  const isNewVisitor = !dailyHashes.includes(visitorHash);
+    const existing = await ensureItem();
 
-  const updateExprParts = [
-    'SET #pv.#page = if_not_exists(#pv.#page, :zero) + :one',
-    '#ds.#today.pageViews = if_not_exists(#ds.#today.pageViews, :zero) + :one',
-  ];
-  const exprNames = {
-    '#pv': 'pageViews',
-    '#page': pagePath || '/',
-    '#ds': 'dailyStats',
-    '#today': today,
-  };
-  const exprValues = { ':zero': 0, ':one': 1 };
+    // Ensure today's dailyStats entry exists
+    if (!existing.dailyStats?.[today]) {
+      await dynamo.send(new UpdateCommand({
+        TableName: TABLE,
+        Key: KEY,
+        UpdateExpression: 'SET #ds.#today = :init',
+        ExpressionAttributeNames: { '#ds': 'dailyStats', '#today': today },
+        ExpressionAttributeValues: { ':init': { pageViews: 0, visitors: 0 } },
+        ConditionExpression: 'attribute_not_exists(#ds.#today)',
+      })).catch((err) => {
+        if (err.name !== 'ConditionalCheckFailedException') throw err;
+      });
+    }
 
-  if (isNewVisitor) {
-    updateExprParts.push(
-      'totalVisitors = if_not_exists(totalVisitors, :zero) + :one',
-      '#ds.#today.visitors = if_not_exists(#ds.#today.visitors, :zero) + :one',
-      `#dev.${device} = if_not_exists(#dev.${device}, :zero) + :one`,
-      `#ts.${source} = if_not_exists(#ts.${source}, :zero) + :one`,
-    );
-    exprNames['#dev'] = 'deviceStats';
-    exprNames['#ts'] = 'trafficSources';
+    // Ensure today's dailyHashes entry exists
+    if (!existing.dailyHashes?.[today]) {
+      await dynamo.send(new UpdateCommand({
+        TableName: TABLE,
+        Key: KEY,
+        UpdateExpression: 'SET #dh.#today = :empty',
+        ExpressionAttributeNames: { '#dh': 'dailyHashes', '#today': today },
+        ExpressionAttributeValues: { ':empty': [] },
+        ConditionExpression: 'attribute_not_exists(#dh.#today)',
+      })).catch((err) => {
+        if (err.name !== 'ConditionalCheckFailedException') throw err;
+      });
+    }
 
-    // Append hash to daily list
-    updateExprParts.push('#dh.#today = list_append(if_not_exists(#dh.#today, :emptyList), :hashList)');
-    exprNames['#dh'] = 'dailyHashes';
-    exprValues[':emptyList'] = [];
-    exprValues[':hashList'] = [visitorHash];
+    const dailyHashes = existing.dailyHashes?.[today] || [];
+    const isNewVisitor = !dailyHashes.includes(visitorHash);
+    const page = pagePath || '/';
+
+    // Ensure pageViews entry for this page exists
+    if (existing.pageViews?.[page] === undefined) {
+      await dynamo.send(new UpdateCommand({
+        TableName: TABLE,
+        Key: KEY,
+        UpdateExpression: 'SET #pv.#page = :zero',
+        ExpressionAttributeNames: { '#pv': 'pageViews', '#page': page },
+        ExpressionAttributeValues: { ':zero': 0 },
+        ConditionExpression: 'attribute_not_exists(#pv.#page)',
+      })).catch((err) => {
+        if (err.name !== 'ConditionalCheckFailedException') throw err;
+      });
+    }
+
+    // Now do the actual atomic increment update
+    const updateParts = [
+      '#pv.#page = #pv.#page + :one',
+      '#ds.#today.pageViews = #ds.#today.pageViews + :one',
+    ];
+    const exprNames = {
+      '#pv': 'pageViews',
+      '#page': page,
+      '#ds': 'dailyStats',
+      '#today': today,
+    };
+    const exprValues = { ':one': 1 };
+
+    if (isNewVisitor) {
+      updateParts.push(
+        'totalVisitors = totalVisitors + :one',
+        '#ds.#today.visitors = #ds.#today.visitors + :one',
+        '#dev.#device = #dev.#device + :one',
+        '#ts.#source = #ts.#source + :one',
+        '#dh.#today = list_append(#dh.#today, :hashList)',
+      );
+      exprNames['#dev'] = 'deviceStats';
+      exprNames['#device'] = device;
+      exprNames['#ts'] = 'trafficSources';
+      exprNames['#source'] = source;
+      exprNames['#dh'] = 'dailyHashes';
+      exprValues[':hashList'] = [visitorHash];
+    }
+
+    await dynamo.send(new UpdateCommand({
+      TableName: TABLE,
+      Key: KEY,
+      UpdateExpression: 'SET ' + updateParts.join(', '),
+      ExpressionAttributeNames: exprNames,
+      ExpressionAttributeValues: exprValues,
+    }));
+
+    return { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
+  } catch (err) {
+    console.error('analytics-track error:', err);
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'Internal server error' }) };
   }
-
-  await dynamo.send(new UpdateCommand({
-    TableName: TABLE,
-    Key: KEY,
-    UpdateExpression: updateExprParts.join(', '),
-    ExpressionAttributeNames: exprNames,
-    ExpressionAttributeValues: exprValues,
-  }));
-
-  return { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
 };
