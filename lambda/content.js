@@ -21,8 +21,7 @@ exports.handler = async (event) => {
   if (method === 'GET') {
     const { Items } = await dynamo.send(new ScanCommand({ TableName: TABLE }));
     const content = Items.reduce((acc, item) => {
-      const { sectionKey, ...data } = item;
-      acc[sectionKey] = data;
+      acc[item.sectionKey] = { data: item.data };
       return acc;
     }, {});
     return { statusCode: 200, headers, body: JSON.stringify(content) };
@@ -35,9 +34,11 @@ exports.handler = async (event) => {
     }
 
     await Promise.all(
-      Object.entries(body).map(([sectionKey, data]) =>
-        dynamo.send(new PutCommand({ TableName: TABLE, Item: { sectionKey, ...data } }))
-      )
+      Object.entries(body).map(([sectionKey, value]) => {
+        const raw = value && typeof value === 'object' && 'data' in value ? value.data : value;
+        const stringData = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        return dynamo.send(new PutCommand({ TableName: TABLE, Item: { sectionKey, data: stringData } }));
+      })
     );
 
     return { statusCode: 200, headers, body: JSON.stringify({ success: true, message: 'Content updated successfully' }) };

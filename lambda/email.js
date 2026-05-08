@@ -19,7 +19,13 @@ async function getEmailSettings() {
       TableName: process.env.CONTENT_TABLE || 'esc-content',
       Key: { sectionKey: 'blogPage' },
     }));
-    return Item?.settings || DEFAULTS;
+    if (!Item?.data) return DEFAULTS;
+    try {
+      const parsed = JSON.parse(Item.data);
+      return parsed.settings || DEFAULTS;
+    } catch {
+      return DEFAULTS;
+    }
   } catch {
     return DEFAULTS;
   }

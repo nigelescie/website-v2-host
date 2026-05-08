@@ -18,7 +18,7 @@ exports.handler = async (event) => {
     return { statusCode: 200, headers, body: '' };
   }
 
-  const { filename, contentType } = JSON.parse(event.body || '{}');
+  const { filename, contentType, folder } = JSON.parse(event.body || '{}');
 
   if (!filename || !contentType) {
     return { statusCode: 400, headers, body: JSON.stringify({ success: false, message: 'filename and contentType required' }) };
@@ -30,7 +30,8 @@ exports.handler = async (event) => {
 
   const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
   const ext = filename.substring(filename.lastIndexOf('.'));
-  const filePath = `uploads/image-${uniqueSuffix}${ext}`;
+  const subFolder = folder ? `${folder}/` : '';
+  const filePath = `uploads/${subFolder}image-${uniqueSuffix}${ext}`;
 
   const uploadUrl = await getSignedUrl(
     s3,

@@ -85,6 +85,14 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref ContentTable
       Events:
+        OptionsContent:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/content
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         GetContent:
           Type: Api
           Properties:
@@ -228,6 +236,14 @@ Resources:
         - DynamoDBReadPolicy:
             TableName: !Ref AnalyticsTable
       Events:
+        OptionsAnalytics:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         GetAnalytics:
           Type: Api
           Properties:
@@ -261,6 +277,14 @@ Resources:
             Method: POST
             Auth:
               Authorizer: CognitoAuthorizer
+        OptionsArchives:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/archives
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         GetArchives:
           Type: Api
           Properties:
@@ -298,8 +322,14 @@ Resources:
       Handler: icons.handler
       CodeUri: ./
       Policies:
-        - S3ReadPolicy:
-            BucketName: !Ref StaticBucket
+        - Statement:
+            Effect: Allow
+            Action:
+              - s3:ListBucket
+              - s3:GetObject
+            Resource:
+              - !Sub 'arn:aws:s3:::${StaticBucket}'
+              - !Sub 'arn:aws:s3:::${StaticBucket}/*'
       Events:
         GetIcons:
           Type: Api
