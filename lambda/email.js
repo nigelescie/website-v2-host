@@ -33,7 +33,10 @@ async function getEmailSettings() {
 
 async function sendWelcomeEmail(toEmail) {
   const s = await getEmailSettings();
-  const welcomeMessage = (s.welcomeMessage || DEFAULTS.welcomeMessage).replace(/\n/g, '<br>');
+  function escHtml(str) {
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  const welcomeMessage = escHtml(s.welcomeMessage || DEFAULTS.welcomeMessage).replace(/\n/g, '<br>');
   const subject = s.emailSubject || DEFAULTS.subject;
   const title = s.emailTitle || DEFAULTS.title;
   const quote = s.emailQuote || DEFAULTS.quote;

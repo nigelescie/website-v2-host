@@ -4,7 +4,7 @@ Description: eScience Website — Lambda + API Gateway backend
 
 Globals:
   Function:
-    Runtime: nodejs20.x
+    Runtime: nodejs24.x
     Timeout: 15
     MemorySize: 256
     Environment:
@@ -14,6 +14,7 @@ Globals:
         STATIC_BUCKET: !Ref StaticBucket
         UPLOADS_CDN_BASE: !Sub 'https://${CloudFrontDistributionId}.cloudfront.net'
         CF_DISTRIBUTION_ID: !Ref CloudFrontDistributionId
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
 
 Parameters:
   StageName:
@@ -53,6 +54,10 @@ Parameters:
     Type: AWS::SSM::Parameter::Value<String>
     Default: /app/dev/dynamodb/table-esc-analytics-archives
     Description: DynamoDB table for analytics archives
+  AllowedOrigin:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /esc/dev/AllowedOrigin
+    Description: Allowed CORS origin (e.g. https://electronicscience.net)
 
 Resources:
 
@@ -64,7 +69,12 @@ Resources:
       Cors:
         AllowMethods: "'GET,POST,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization'"
-        AllowOrigin: "'*'"
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+      MethodSettings:
+        - HttpMethod: '*'
+          ResourcePath: '/*'
+          ThrottlingBurstLimit: 100
+          ThrottlingRateLimit: 50
       Auth:
         DefaultAuthorizer: CognitoAuthorizer
         AddDefaultAuthorizerToCorsPreflight: false
@@ -128,7 +138,9 @@ Resources:
         - Statement:
             Effect: Allow
             Action: ses:SendEmail
-            Resource: '*'
+            Resource:
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/no-reply@electronicscience.net'
       Events:
         Subscribe:
           Type: Api
@@ -210,6 +222,7 @@ Resources:
       Environment:
         Variables:
           ANALYTICS_TABLE: !Ref AnalyticsTable
+          ANALYTICS_HASH_SALT: !Sub '{{resolve:ssm:/esc/${StageName}/AnalyticsHashSalt}}'
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AnalyticsTable
@@ -352,7 +365,7 @@ Resources:
         - Statement:
             Effect: Allow
             Action: cloudfront:CreateInvalidation
-            Resource: '*'
+            Resource: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistributionId}'
       Events:
         SavePage:
           Type: Api

@@ -4,15 +4,23 @@ const { CloudFrontClient, CreateInvalidationCommand } = require('@aws-sdk/client
 const s3 = new S3Client({ region: process.env.AWS_REGION || 'ap-southeast-1' });
 const cf = new CloudFrontClient({ region: 'us-east-1' });
 
-const BUCKET = process.env.STATIC_BUCKET || 'esc-website-static';
+const BUCKET = process.env.STATIC_BUCKET;
+if (!BUCKET) throw new Error('STATIC_BUCKET environment variable is required');
 const CF_DISTRIBUTION_ID = process.env.CF_DISTRIBUTION_ID;
 
-const headers = {
-  'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-  'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-};
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
+if (!ALLOWED_ORIGIN) throw new Error('ALLOWED_ORIGIN environment variable is required');
+const ALLOWED_ORIGINS = [ALLOWED_ORIGIN];
+function getCorsHeaders(event) {
+  const origin = event?.headers?.origin || event?.headers?.Origin || '';
+  return {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Vary': 'Origin',
+  };
+}
 
 const PAGE_MAP = {
   careers: 'nav-pages/careers.html',
@@ -21,6 +29,7 @@ const PAGE_MAP = {
 };
 
 exports.handler = async (event) => {
+  const headers = getCorsHeaders(event);
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers, body: '' };
   }

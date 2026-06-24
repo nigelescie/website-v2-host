@@ -2,16 +2,25 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, PutCommand, ScanCommand, DeleteCommand } = require('@aws-sdk/lib-dynamodb');
 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const ANALYTICS_TABLE = process.env.ANALYTICS_TABLE || 'esc-analytics';
-const ARCHIVES_TABLE = process.env.ANALYTICS_ARCHIVES_TABLE || 'esc-analytics-archives';
+const ANALYTICS_TABLE = process.env.ANALYTICS_TABLE;
+if (!ANALYTICS_TABLE) throw new Error('ANALYTICS_TABLE environment variable is required');
+const ARCHIVES_TABLE = process.env.ANALYTICS_ARCHIVES_TABLE;
+if (!ARCHIVES_TABLE) throw new Error('ANALYTICS_ARCHIVES_TABLE environment variable is required');
 const ANALYTICS_KEY = { date: 'current' };
 
-const headers = {
-  'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-  'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-};
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
+if (!ALLOWED_ORIGIN) throw new Error('ALLOWED_ORIGIN environment variable is required');
+const ALLOWED_ORIGINS = [ALLOWED_ORIGIN];
+function getCorsHeaders(event) {
+  const origin = (event?.headers?.origin || event?.headers?.Origin || '');
+  return {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Vary': 'Origin',
+  };
+}
 
 const EMPTY_ANALYTICS = {
   statKey: 'current',
@@ -42,6 +51,7 @@ async function archiveCurrentMonth() {
 }
 
 exports.handler = async (event) => {
+  const headers = getCorsHeaders(event);
   // EventBridge Scheduler invocation (no httpMethod)
   if (!event.httpMethod) {
     const result = await archiveCurrentMonth();

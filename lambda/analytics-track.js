@@ -3,15 +3,24 @@ const { DynamoDBDocumentClient, UpdateCommand, GetCommand, PutCommand } = requir
 const crypto = require('crypto');
 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const TABLE = process.env.ANALYTICS_TABLE || 'esc-analytics';
+const TABLE = process.env.ANALYTICS_TABLE;
+if (!TABLE) throw new Error('ANALYTICS_TABLE environment variable is required');
+const HASH_SALT = process.env.ANALYTICS_HASH_SALT || '';
 const KEY = { date: 'current' };
 
-const headers = {
-  'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-  'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-};
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
+if (!ALLOWED_ORIGIN) throw new Error('ALLOWED_ORIGIN environment variable is required');
+const ALLOWED_ORIGINS = [ALLOWED_ORIGIN];
+function getCorsHeaders(event) {
+  const origin = event.headers?.origin || event.headers?.Origin || '';
+  return {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Vary': 'Origin',
+  };
+}
 
 function getSource(referrer, host) {
   if (!referrer) return 'direct';
@@ -47,6 +56,7 @@ async function ensureItem() {
 }
 
 exports.handler = async (event) => {
+  const headers = getCorsHeaders(event);
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers, body: '' };
   }
@@ -58,7 +68,7 @@ exports.handler = async (event) => {
     const today = new Date().toISOString().split('T')[0];
     const host = event.headers?.Host || event.headers?.host || '';
 
-    const visitorHash = crypto.createHash('md5').update(ip + userAgent + today).digest('hex');
+    const visitorHash = crypto.createHash('sha256').update(HASH_SALT + ip + userAgent + today).digest('hex');
     const source = getSource(referrer, host);
     const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
     const device = isMobile ? 'mobile' : 'desktop';
@@ -95,7 +105,9 @@ exports.handler = async (event) => {
 
     const dailyHashes = existing.dailyHashes?.[today] || [];
     const isNewVisitor = !dailyHashes.includes(visitorHash);
-    const page = pagePath || '/';
+    const page = (typeof pagePath === 'string' && pagePath.startsWith('/') && pagePath.length <= 200)
+      ? pagePath
+      : '/';
 
     // Ensure pageViews entry for this page exists
     if (existing.pageViews?.[page] === undefined) {

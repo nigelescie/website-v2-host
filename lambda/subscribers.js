@@ -3,16 +3,25 @@ const { DynamoDBDocumentClient, PutCommand, ScanCommand, DeleteCommand } = requi
 const { sendWelcomeEmail } = require('./email');
 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const TABLE = process.env.SUBSCRIBERS_TABLE || 'esc-subscribers';
+const TABLE = process.env.SUBSCRIBERS_TABLE;
+if (!TABLE) throw new Error('SUBSCRIBERS_TABLE environment variable is required');
 
-const headers = {
-  'Content-Type': 'application/json',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-  'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-};
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
+if (!ALLOWED_ORIGIN) throw new Error('ALLOWED_ORIGIN environment variable is required');
+const ALLOWED_ORIGINS = [ALLOWED_ORIGIN];
+function getCorsHeaders(event) {
+  const origin = event?.headers?.origin || event?.headers?.Origin || '';
+  return {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Vary': 'Origin',
+  };
+}
 
 exports.handler = async (event) => {
+  const headers = getCorsHeaders(event);
   const method = event.httpMethod;
 
   if (method === 'OPTIONS') {
