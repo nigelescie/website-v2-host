@@ -56,7 +56,7 @@ Parameters:
     Description: DynamoDB table for analytics archives
   AllowedOrigin:
     Type: AWS::SSM::Parameter::Value<String>
-    Default: /esc/dev/AllowedOrigin
+    Default: /esc/dev/allowed-origin
     Description: Allowed CORS origin (e.g. https://electronicscience.net)
 
 Resources:
@@ -222,11 +222,19 @@ Resources:
       Environment:
         Variables:
           ANALYTICS_TABLE: !Ref AnalyticsTable
-          ANALYTICS_HASH_SALT: !Sub '{{resolve:ssm:/esc/${StageName}/AnalyticsHashSalt}}'
+          ANALYTICS_HASH_SALT: !Sub '{{resolve:ssm:/api/${StageName}/analytics-hash-salt}}'
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref AnalyticsTable
       Events:
+        OptionsAnalyticsTrack:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/analytics/track
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         TrackView:
           Type: Api
           Properties:
