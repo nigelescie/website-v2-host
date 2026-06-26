@@ -57,7 +57,7 @@ Parameters:
   AllowedOrigin:
     Type: AWS::SSM::Parameter::Value<String>
     Default: /esc/dev/allowed-origin
-    Description: Allowed CORS origin (e.g. https://electronicscience.net)
+    Description: Comma-separated list of allowed CORS origins (e.g. https://electronicscience.net,https://www.electronicscience.net)
 
 Resources:
 
@@ -69,7 +69,9 @@ Resources:
       Cors:
         AllowMethods: "'GET,POST,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization'"
-        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowOrigin: !Sub
+          - "'${FirstOrigin}'"
+          - FirstOrigin: !Select [0, !Split [",", !Ref AllowedOrigin]]
       MethodSettings:
         - HttpMethod: '*'
           ResourcePath: '/*'
@@ -167,6 +169,42 @@ Resources:
             Auth:
               Authorizer: CognitoAuthorizer
 
+  # ── Contact Form ──────────────────────────────────────────────────────────────
+  ContactFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: contact.handler
+      CodeUri: ./
+      Environment:
+        Variables:
+          CONTENT_TABLE: !Ref ContentTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ContentTable
+        - Statement:
+            Effect: Allow
+            Action: ses:SendEmail
+            Resource:
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/no-reply@electronicscience.net'
+      Events:
+        Contact:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/contact
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        ContactOptions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/contact
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
+
   # ── Upload (pre-signed URL) ───────────────────────────────────────────────────
   UploadFunction:
     Type: AWS::Serverless::Function
@@ -177,6 +215,14 @@ Resources:
         - S3WritePolicy:
             BucketName: !Ref UploadsBucket
       Events:
+        OptionsUpload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/upload
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         GetUploadUrl:
           Type: Api
           Properties:
@@ -196,6 +242,14 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref UploadsBucket
       Events:
+        OptionsUploads:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/uploads
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         ListUploads:
           Type: Api
           Properties:
@@ -204,6 +258,14 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoAuthorizer
+        OptionsUploadFilename:
+          Type: Api
+          Properties:
+            RestApiId: !Ref EscApi
+            Path: /api/upload/{filename}
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         DeleteUpload:
           Type: Api
           Properties:

@@ -6,7 +6,7 @@ if (!BUCKET) throw new Error('STATIC_BUCKET environment variable is required');
 
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN;
 if (!ALLOWED_ORIGIN) throw new Error('ALLOWED_ORIGIN environment variable is required');
-const ALLOWED_ORIGINS = [ALLOWED_ORIGIN];
+const ALLOWED_ORIGINS = ALLOWED_ORIGIN.split(',').map(o => o.trim());
 function getCorsHeaders(event) {
   const origin = event?.headers?.origin || event?.headers?.Origin || '';
   return {
