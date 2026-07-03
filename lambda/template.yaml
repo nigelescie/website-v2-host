@@ -24,7 +24,7 @@ Parameters:
     Description: API Gateway deployment stage
   CloudFrontDistributionId:
     Type: AWS::SSM::Parameter::Value<String>
-    Default: /esc/dev/CloudFrontDistributionId
+    Default: /cloudfront/dev/escwebsite-web-distribution-id
     Description: CloudFront distribution ID for cache invalidation on save-page
   CognitoUserPoolId:
     Type: AWS::SSM::Parameter::Value<String>
@@ -141,8 +141,8 @@ Resources:
             Effect: Allow
             Action: ses:SendEmail
             Resource:
-              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
-              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/no-reply@electronicscience.net'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.com'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/escweb.noreply@electronicscience.com'
       Events:
         Subscribe:
           Type: Api
@@ -185,8 +185,8 @@ Resources:
             Effect: Allow
             Action: ses:SendEmail
             Resource:
-              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
-              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/no-reply@electronicscience.net'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.com'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/escweb.noreply@electronicscience.com'
       Events:
         Contact:
           Type: Api

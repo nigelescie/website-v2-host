@@ -110,7 +110,7 @@ exports.handler = async (event) => {
   ].filter(Boolean).join('\n');
 
   await ses.send(new SendEmailCommand({
-    Source: `"${dept.name} - eScience Contact Form" <no-reply@electronicscience.net>`,
+    Source: `"${dept.name} - eScience Contact Form" <escweb.noreply@electronicscience.com>`,
     Destination: { ToAddresses: [dept.email] },
     ReplyToAddresses: [senderEmail],
     Message: {

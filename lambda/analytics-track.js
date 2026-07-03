@@ -22,6 +22,15 @@ function getCorsHeaders(event) {
   };
 }
 
+// Allow-list: leading slash, then path segment characters only. Excludes
+// '..', encoded traversal sequences, and injection-signature characters by
+// construction rather than trying to deny-list every malicious pattern.
+const PATH_ALLOW_LIST = /^\/[a-zA-Z0-9\-_/.]*$/;
+
+function isValidPath(str) {
+  return PATH_ALLOW_LIST.test(str) && !str.includes('..');
+}
+
 function getSource(referrer, host) {
   if (!referrer) return 'direct';
   if (/google|bing|yahoo/.test(referrer)) return 'search';
@@ -63,6 +72,11 @@ exports.handler = async (event) => {
 
   try {
     const { path: pagePath, referrer } = JSON.parse(event.body || '{}');
+    if (pagePath !== undefined) {
+      if (typeof pagePath !== 'string' || pagePath.length > 200 || !isValidPath(pagePath)) {
+        return { statusCode: 400, headers, body: JSON.stringify({ error: 'Invalid path' }) };
+      }
+    }
     const ip = event.requestContext?.identity?.sourceIp || '';
     const userAgent = event.headers?.['User-Agent'] || event.headers?.['user-agent'] || '';
     const today = new Date().toISOString().split('T')[0];
@@ -105,9 +119,7 @@ exports.handler = async (event) => {
 
     const dailyHashes = existing.dailyHashes?.[today] || [];
     const isNewVisitor = !dailyHashes.includes(visitorHash);
-    const page = (typeof pagePath === 'string' && pagePath.startsWith('/') && pagePath.length <= 200)
-      ? pagePath
-      : '/';
+    const page = pagePath || '/';
 
     // Ensure pageViews entry for this page exists
     if (existing.pageViews?.[page] === undefined) {

@@ -43,7 +43,7 @@ async function sendWelcomeEmail(toEmail) {
   const closing = s.emailClosing || DEFAULTS.closing;
 
   await ses.send(new SendEmailCommand({
-    Source: '"eScience" <no-reply@electronicscience.net>',
+    Source: '"eScience" <escweb.noreply@electronicscience.com>',
     Destination: { ToAddresses: [toEmail] },
     Message: {
       Subject: { Data: subject },
