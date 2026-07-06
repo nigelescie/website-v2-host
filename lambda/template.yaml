@@ -57,7 +57,7 @@ Parameters:
   AllowedOrigin:
     Type: AWS::SSM::Parameter::Value<String>
     Default: /esc/dev/allowed-origin
-    Description: Comma-separated list of allowed CORS origins (e.g. https://electronicscience.net,https://www.electronicscience.net)
+    Description: Comma-separated list of allowed CORS origins
 
 Resources:
 
@@ -142,6 +142,7 @@ Resources:
             Action: ses:SendEmail
             Resource:
               - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.com'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
               - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/escweb.noreply@electronicscience.com'
       Events:
         Subscribe:
@@ -186,6 +187,7 @@ Resources:
             Action: ses:SendEmail
             Resource:
               - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.com'
+              - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/electronicscience.net'
               - !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/escweb.noreply@electronicscience.com'
       Events:
         Contact:
